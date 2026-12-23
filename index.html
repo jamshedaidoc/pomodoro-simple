@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Fokus</title>
+<style>
+:root{--paper:#F3F5F2;--ink:#1D2A26;--muted:#5A6762;--focus:#C23D2C;--focus-deep:#8F2A1E;--rest:#1F7058;--rest-deep:#14503F}
+*{box-sizing:border-box;margin:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{background:var(--paper);color:var(--ink);font-family:ui-rounded,"SF Pro Rounded",system-ui,-apple-system,sans-serif;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;touch-action:manipulation}
+button:active{opacity:.8}
+button:focus-visible{outline:3px solid currentColor;outline-offset:3px}
+.screen{min-height:100%;max-width:480px;margin:auto;display:flex;flex-direction:column;padding:20px 20px calc(20px + env(safe-area-inset-bottom))}
+.today{color:var(--muted);font-size:16px;margin-bottom:20px;font-variant-numeric:tabular-nums}
+.today b{color:var(--ink)}
+h1,h2{font-size:22px;font-weight:700;margin-bottom:10px}
+h2{margin-top:22px}
+.stack{display:flex;flex-direction:column;gap:10px}
+#menu .stack{flex:1}
+.pair{display:flex;gap:10px}
+.pick{border-radius:22px;color:#fff;background:var(--focus);padding:12px 20px;min-height:68px;display:flex;align-items:baseline;align-content:center;flex-wrap:wrap;gap:8px;font-size:17px;flex:1 1 auto}
+.pick b{font-size:42px;line-height:1;font-weight:700;font-variant-numeric:tabular-nums}
+.pick.rest{background:var(--rest);flex:1;padding-inline:12px;justify-content:center;gap:6px}
+#menu .m90{flex-grow:5}#menu .m45{flex-grow:2.5}#menu .m25{flex-grow:1}
+#run{position:fixed;inset:0;color:#fff;background:var(--focus-deep);overflow:hidden}
+#run.rest{background:var(--rest-deep)}
+#fill{position:absolute;inset:0;background:var(--focus);transform-origin:bottom}
+#run.rest #fill{background:var(--rest)}
+#run .screen{position:relative;height:100%;text-align:center}
+#label{font-size:20px;font-weight:600;margin-top:12px}
+.mid{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center}
+#time{font-size:min(29vw,136px);font-weight:700;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.03em}
+#state{font-size:18px;min-height:26px;margin-top:10px}
+#pause{background:#fff;color:var(--ink);border-radius:22px;min-height:68px;font-size:21px;font-weight:700}
+#stop,#home{min-height:52px;margin-top:8px;font-size:17px;font-weight:600}
+#home{color:var(--muted)}
+#done .top{flex:1;display:flex;flex-direction:column;justify-content:center}
+#done h1{font-size:36px;line-height:1.1;margin-bottom:12px}
+#done .top p{font-size:18px;color:var(--muted)}
+#done h2{margin-top:0}
+</style>
+</head>
+<body>
+<main id="menu" class="screen">
+  <p class="today" data-today></p>
+  <h1>Fokus</h1>
+  <div class="stack">
+    <button class="pick m90" data-kind="focus" data-min="90"><b>90</b> daqiqa</button>
+    <button class="pick m45" data-kind="focus" data-min="45"><b>45</b> daqiqa</button>
+    <button class="pick m25" data-kind="focus" data-min="25"><b>25</b> daqiqa</button>
+  </div>
+  <h2>Dam olish</h2>
+  <div class="pair">
+    <button class="pick rest" data-kind="rest" data-min="15"><b>15</b> daqiqa</button>
+    <button class="pick rest" data-kind="rest" data-min="5"><b>5</b> daqiqa</button>
+  </div>
+</main>
+
+<main id="run" hidden>
+  <div id="fill"></div>
+  <div class="screen">
+    <p id="label"></p>
+    <div class="mid"><div id="time" role="timer"></div><p id="state"></p></div>
+    <button id="pause"></button>
+    <button id="stop"></button>
+  </div>
+</main>
+
+<main id="done" class="screen" hidden>
+  <div class="top"><h1 id="doneTitle"></h1><p data-today></p></div>
+  <div id="nextRest"><h2>Dam olasizmi?</h2><div class="pair">
+    <button class="pick rest" data-kind="rest" data-min="5"><b>5</b> daqiqa</button>
+    <button class="pick rest" data-kind="rest" data-min="15"><b>15</b> daqiqa</button>
+  </div></div>
+  <div id="nextFocus"><h2>Yana fokusmi?</h2><div class="stack">
+    <button class="pick" data-kind="focus" data-min="90"><b>90</b> daqiqa</button>
+    <button class="pick" data-kind="focus" data-min="45"><b>45</b> daqiqa</button>
+    <button class="pick" data-kind="focus" data-min="25"><b>25</b> daqiqa</button>
+  </div></div>
+  <button id="home">Menyuga qaytish</button>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const load = key => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
+const save = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch {} };
+const dayOf = ms => new Date(ms).toDateString();
+
+let tg = null;          // Telegram, tayyor bo'lgach
+let screen = 'menu';
+// Taymer: {kind, min, end} ishlayapti, {kind, min, left} pauzada
+let timer = load('timer');
+let wakeLock = null, stopArmed = 0, buzzTimers = [];
+
+/* ---------- Vibratsiya ---------- */
+const hasHaptics = () => tg && tg.isVersionAtLeast('6.1');
+function tapFeel() { if (hasHaptics()) tg.HapticFeedback.impactOccurred('light'); }
+function quiet() { buzzTimers.forEach(clearTimeout); buzzTimers = []; }
+function buzz() {
+  quiet();
+  if (!hasHaptics()) { navigator.vibrate?.([500, 250, 500, 250, 500]); return; }
+  for (let i = 0; i < 6; i++) buzzTimers.push(setTimeout(() => {
+    tg.HapticFeedback.notificationOccurred('success');
+  }, i * 700));
+}
+
+/* ---------- Ekran o'chib qolmasligi uchun ---------- */
+async function keepAwake() {
+  const wanted = () => !!(timer && timer.end) && !document.hidden;
+  if (!wanted()) { wakeLock?.release().catch(() => {}); wakeLock = null; return; }
+  if (wakeLock && !wakeLock.released) return;
+  try {
+    const lock = await navigator.wakeLock.request('screen');
+    if (wanted()) wakeLock = lock; else lock.release();
+  } catch {}
+}
+
+/* ---------- Bugungi natija ---------- */
+function today() {
+  const s = load('stats');
+  return s && s.day === dayOf(Date.now()) ? s : { day: dayOf(Date.now()), count: 0, minutes: 0 };
+}
+function record(min, endedAt) {
+  if (dayOf(endedAt) !== dayOf(Date.now())) return;
+  const s = today(); s.count++; s.minutes += min; save('stats', s);
+}
+function showToday() {
+  const s = today();
+  document.querySelectorAll('[data-today]').forEach(el => {
+    el.innerHTML = s.count ? `Bugun: <b>${s.count} marta</b>, <b>${s.minutes} daqiqa</b> fokus` : 'Bugun hali fokus qilinmadi';
+  });
+}
+
+/* ---------- Ekranlar ---------- */
+function paint(color) {
+  document.body.style.background = color;
+  if (tg && tg.isVersionAtLeast('6.1')) { tg.setBackgroundColor(color); if (tg.isVersionAtLeast('6.9')) tg.setHeaderColor(color); }
+}
+function show(name) {
+  screen = name;
+  for (const id of ['menu', 'run', 'done']) $(id).hidden = id !== name;
+  showToday();
+  paint(name !== 'run' ? '#F3F5F2' : timer.kind === 'focus' ? '#8F2A1E' : '#14503F');
+}
+function showRun() {
+  $('run').classList.toggle('rest', timer.kind === 'rest');
+  $('label').textContent = timer.kind === 'focus' ? 'Fokus' : 'Dam olish';
+  $('pause').textContent = timer.end ? 'Pauza' : 'Davom etish';
+  $('state').textContent = timer.end ? '' : 'Pauzada';
+  disarmStop();
+  show('run'); tick(); keepAwake();
+}
+function finish() {
+  const { kind, min, end } = timer;
+  timer = null; save('timer', null);
+  if (kind === 'focus') record(min, end);
+  $('doneTitle').textContent = kind === 'focus' ? `${min} daqiqa fokus tugadi` : 'Dam olish tugadi';
+  $('nextRest').hidden = kind !== 'focus';
+  $('nextFocus').hidden = kind === 'focus';
+  show('done'); buzz(); keepAwake();
+}
+function tick() {
+  if (!timer) return;
+  const left = timer.end ? timer.end - Date.now() : timer.left;
+  if (left <= 0) return finish();
+  const sec = Math.ceil(left / 1000);
+  $('time').textContent = `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+  $('fill').style.transform = `scaleY(${Math.min(1, left / (timer.min * 60000))})`;
+}
+function disarmStop() { clearTimeout(stopArmed); stopArmed = 0; $('stop').textContent = 'To‘xtatish'; }
+
+/* ---------- Tugmalar ---------- */
+document.querySelectorAll('[data-min]').forEach(b => b.onclick = () => {
+  quiet(); tapFeel();
+  const min = +b.dataset.min;
+  timer = { kind: b.dataset.kind, min, end: Date.now() + min * 60000 };
+  save('timer', timer); showRun();
+});
+$('pause').onclick = () => {
+  tick(); if (!timer) return;
+  tapFeel();
+  const { kind, min } = timer;
+  timer = timer.end ? { kind, min, left: timer.end - Date.now() } : { kind, min, end: Date.now() + timer.left };
+  save('timer', timer); showRun();
+};
+// Tasodifan bosib yubormaslik uchun ikki marta bosiladi
+$('stop').onclick = () => {
+  tapFeel();
+  if (!stopArmed) { $('stop').textContent = 'Rostdan to‘xtatilsinmi? Yana bosing'; stopArmed = setTimeout(disarmStop, 3000); return; }
+  disarmStop(); timer = null; save('timer', null); show('menu'); keepAwake();
+};
+$('home').onclick = () => { quiet(); tapFeel(); show('menu'); };
+
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { tick(); showToday(); } keepAwake(); });
+setInterval(tick, 250);
+
+function startTelegram() {
+  const app = window.Telegram?.WebApp;
+  if (!app || !app.initData) return;   // oddiy brauzerda ochilgan
+  tg = app; tg.ready(); tg.expand();
+  if (tg.isVersionAtLeast('7.7')) tg.disableVerticalSwipes();
+  show(screen);
+  if (screen === 'done') buzz();
+}
+timer ? showRun() : show('menu');
+</script>
+<script async src="https://telegram.org/js/telegram-web-app.js" onload="startTelegram()"></script>
+</body>
+</html>
